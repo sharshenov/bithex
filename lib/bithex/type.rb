@@ -1,67 +1,87 @@
-module Bithex
-  # Serializes hex string to bit string and vice versa
-  class Type < ActiveRecord::Type::Value
-    attr_reader :attr,
-                :subtype
+require "active_record"
+require "pg"
+require "active_record/connection_adapters/postgresql/oid/bytea"
 
-    def initialize(attr, subtype)
-      @attr     = attr
-      @subtype  = subtype
-      validate_subtype
+module Bithex
+  # Stores a fixed-length digest as raw bytes in a PostgreSQL bytea column
+  # while exposing the value as a lowercase hex string in Ruby.
+  #
+  # Bytea text decoding (hex and escape output) is delegated to ActiveRecord's
+  # PostgreSQL bytea type; raw byte values arrive as
+  # ActiveModel::Type::Binary::Data.
+  class Type < ActiveRecord::Type::Binary
+    BYTEA = ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Bytea.new
+    HEX_FORMAT = /\A[0-9a-f]+\z/
+    private_constant :BYTEA, :HEX_FORMAT
+
+    attr_reader :bytes
+
+    def initialize(bytes:)
+      unless bytes.is_a?(Integer) && bytes.positive?
+        raise ArgumentError, "bytes must be a positive Integer"
+      end
+
+      @bytes = bytes
+      super()
     end
 
     def type
       :bithex
     end
 
-    def deserialize(value)
-      return if value.blank?
-
-      format("%0#{hex_value_length}x", value.to_i(2))
+    def hex_length
+      bytes * 2
     end
 
-    alias type_cast_from_database deserialize
+    def cast(value)
+      return if value.nil?
+      return deserialize(value) if value.is_a?(ActiveModel::Type::Binary::Data)
+
+      hex = value.to_s.downcase
+      validate_hex!(hex)
+      hex.encode(Encoding::UTF_8)
+    end
 
     def serialize(value)
-      return if value.blank?
+      return if value.nil?
 
-      [value.to_s].pack('H*').unpack('B*')[0]
+      hex = cast(value)
+      ActiveModel::Type::Binary::Data.new([hex].pack("H*"))
     end
 
-    alias type_cast_for_database serialize
+    def deserialize(value)
+      raw = BYTEA.deserialize(value)
+      return if raw.nil?
 
-    def assert_valid_value(value)
-      return if value.blank?
+      validate_bytes!(raw)
+      raw.unpack1("H*").encode(Encoding::UTF_8)
+    end
 
-      validate_format(value)
-      validate_length(value)
+    alias assert_valid_value cast
+
+    def ==(other)
+      self.class == other.class && bytes == other.bytes
+    end
+    alias eql? ==
+
+    def hash
+      [self.class, bytes].hash
     end
 
     private
 
-    def hex_value_length
-      subtype.limit / 4
-    end
-
-    def validate_subtype
-      return if subtype.is_a?(::ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Bit)
-
-      raise ::ActiveRecord::SerializationTypeMismatch,
-            "Expected '#{attr}' to be a bit string. Check DB column type."
-    end
-
-    def validate_format(value)
-      return if value =~ /\h+/
+    def validate_hex!(value)
+      return if value.bytesize == hex_length && HEX_FORMAT.match?(value)
 
       raise ArgumentError,
-            "Expected '#{value}' to be a hex string"
+        "Expected #{value.inspect} to be #{hex_length} hexadecimal characters (#{bytes} bytes)"
     end
 
-    def validate_length(value)
-      return if value.to_s.length == hex_value_length
+    def validate_bytes!(value)
+      return if value.bytesize == bytes
 
       raise ArgumentError,
-            "Expected length of '#{value}' to be equal to #{hex_value_length}"
+        "Expected #{bytes} bytes, got #{value.bytesize} bytes"
     end
   end
 end

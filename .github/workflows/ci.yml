@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: bithex_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.3", "3.4", "4.0", "4.1"]
+        gemfile:
+          - gemfiles/activerecord_8_0.gemfile
+          - gemfiles/activerecord_8_1.gemfile
+    env:
+      BUNDLE_GEMFILE: ${{ matrix.gemfile }}
+      BITHEX_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/bithex_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      - run: bundle exec rake test
+      - name: Gem build smoke test
+        if: matrix.ruby == '4.1' && matrix.gemfile == 'gemfiles/activerecord_8_1.gemfile'
+        run: bash bin/gem-smoke

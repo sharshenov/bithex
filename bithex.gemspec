@@ -1,27 +1,34 @@
-lib = File.expand_path('lib', __dir__)
-$LOAD_PATH.unshift(lib) unless $LOAD_PATH.include?(lib)
-require 'bithex/version'
+require_relative "lib/bithex/version"
 
 Gem::Specification.new do |spec|
-  spec.name          = 'bithex'
-  spec.version       = Bithex::VERSION
-  spec.authors       = ['Rustam Sharshenov']
-  spec.email         = ['rustam@sharshenov.com']
+  spec.name = "bithex"
+  spec.version = Bithex::VERSION
+  spec.authors = ["Rustam Sharshenov"]
+  spec.email = ["rustam@sharshenov.com"]
 
-  spec.summary       = 'Store hex strings as bit strings'
-  spec.description   = 'Store hex strings as bit strings in PostgreSQL'
-  spec.homepage      = 'https://github.com/sharshenov/bithex'
-  spec.license       = 'MIT'
+  spec.summary = "Store hex digest strings as PostgreSQL bytea"
+  spec.description = "Stores fixed-length hex digests as raw bytes in PostgreSQL bytea columns while exposing lowercase hex strings through ActiveRecord attributes."
+  spec.homepage = "https://github.com/sharshenov/bithex"
+  spec.license = "MIT"
+  spec.required_ruby_version = ">= 3.3.0"
 
-  spec.files         = Dir.chdir(File.expand_path(__dir__)) do
-    `git ls-files -z`.split("\x0").reject { |f| f.match(%r{^(spec)/}) }
-  end
-  spec.require_paths = ['lib']
+  spec.files = Dir[
+    "lib/**/*",
+    "README.md",
+    "LICENSE.txt",
+    "CHANGELOG.md"
+  ].select { |path| File.file?(path) }.sort
+  spec.require_paths = ["lib"]
 
-  spec.add_dependency 'activerecord', '>= 4.2'
+  spec.metadata = {
+    "source_code_uri" => "https://github.com/sharshenov/bithex",
+    "changelog_uri" => "https://github.com/sharshenov/bithex/blob/master/CHANGELOG.md",
+    "rubygems_mfa_required" => "true"
+  }
 
-  spec.add_development_dependency 'bundler', '~> 1.16'
-  spec.add_development_dependency 'pg'
-  spec.add_development_dependency 'rake', '~> 10.0'
-  spec.add_development_dependency 'rspec'
+  spec.add_dependency "activerecord", ">= 8.0", "< 9.0"
+  spec.add_dependency "pg", ">= 1.4", "< 2"
+
+  spec.add_development_dependency "minitest", ">= 5.0"
+  spec.add_development_dependency "rake", ">= 13.0"
 end

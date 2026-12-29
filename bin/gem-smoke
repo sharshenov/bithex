@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+export BUNDLE_GEMFILE="$root/Gemfile"
+
+version="$(ruby -Ilib -e 'require "bithex/version"; print Bithex::VERSION')"
+gem_file="tmp/bithex-${version}.gem"
+unpack_dir="tmp/gem-smoke-${version}"
+mkdir -p tmp
+rm -f "$gem_file"
+rm -rf "$unpack_dir"
+gem build bithex.gemspec --output "$gem_file"
+gem unpack "$gem_file" --target "$unpack_dir"
+bundle exec ruby -W0 -I"$unpack_dir/bithex-${version}/lib" -e \
+  'require "bithex"
+   loaded = $LOADED_FEATURES.find { |path| path.end_with?("/bithex.rb") }
+   expected = File.realpath(File.join(ARGV.fetch(0), "bithex.rb"))
+   abort "loaded wrong bithex file: #{loaded.inspect}" unless loaded && File.realpath(loaded) == expected
+   abort "missing version" unless defined?(Bithex::VERSION)
+   puts "loaded bithex #{Bithex::VERSION}"' \
+  "$unpack_dir/bithex-${version}/lib"
