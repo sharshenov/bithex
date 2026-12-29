@@ -1,67 +1,127 @@
-module Bithex
-  # Serializes hex string to bit string and vice versa
-  class Type < ActiveRecord::Type::Value
-    attr_reader :attr,
-                :subtype
+require "active_record"
+require "pg"
+require "bithex/bytes"
 
-    def initialize(attr, subtype)
-      @attr     = attr
-      @subtype  = subtype
-      validate_subtype
+module Bithex
+  # Stores a fixed-length digest as raw bytes in a PostgreSQL bytea column
+  # while exposing the value as a lowercase hex string in Ruby.
+  #
+  # PostgreSQL bytea text output is decoded with
+  # PG::Connection.unescape_bytea. Raw byte values arrive as
+  # ActiveModel::Type::Binary::Data or binary strings from ActiveRecord
+  # calculations.
+  class Type < ActiveRecord::Type::Binary
+    HEX_FORMAT = /\A[0-9a-fA-F]+\z/
+    private_constant :HEX_FORMAT
+
+    # Rails' Binary::Data lacks eql?/hash, which makes QueryAttribute hashes
+    # inconsistent for equal bind values.
+    class Data < ActiveModel::Type::Binary::Data
+      def eql?(other)
+        other.is_a?(self.class) && to_s == other.to_s
+      end
+
+      def hash
+        [self.class, to_s].hash
+      end
+    end
+
+    def initialize(bytes:)
+      super(limit: Bithex.validate_bytes!(bytes))
     end
 
     def type
       :bithex
     end
 
-    def deserialize(value)
-      return if value.blank?
-
-      format("%0#{hex_value_length}x", value.to_i(2))
+    def bytes
+      limit
     end
 
-    alias type_cast_from_database deserialize
+    def hex_length
+      bytes * 2
+    end
+
+    def cast(value)
+      return if value.nil?
+
+      raw = binary_bytes(value)
+      if raw && (value.is_a?(ActiveModel::Type::Binary::Data) || raw.bytesize == bytes)
+        return bytes_to_hex(raw)
+      end
+
+      unless value.is_a?(String)
+        raise ArgumentError,
+          "Expected #{value.inspect} to be a #{hex_length}-character hexadecimal String or #{bytes}-byte binary digest"
+      end
+
+      normalize_hex(value)
+    end
 
     def serialize(value)
-      return if value.blank?
+      return if value.nil?
 
-      [value.to_s].pack('H*').unpack('B*')[0]
+      encode_hex(cast(value))
     end
 
-    alias type_cast_for_database serialize
+    def deserialize(value)
+      return if value.nil?
 
+      raw = binary_bytes(value)
+      return bytes_to_hex(raw) if raw
+
+      text = value.to_s
+      if text.start_with?("\\x")
+        return normalize_hex(text.byteslice(2, text.bytesize - 2))
+      end
+
+      bytes_to_hex(PG::Connection.unescape_bytea(text))
+    end
+
+    # Validation and casting share the accepted input domain.
     def assert_valid_value(value)
-      return if value.blank?
-
-      validate_format(value)
-      validate_length(value)
+      cast(value)
+      nil
     end
 
     private
 
-    def hex_value_length
-      subtype.limit / 4
+    def binary_bytes(value)
+      if value.is_a?(ActiveModel::Type::Binary::Data)
+        value.to_s
+      elsif value.is_a?(String) && value.encoding == Encoding::BINARY
+        value
+      end
     end
 
-    def validate_subtype
-      return if subtype.is_a?(::ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Bit)
-
-      raise ::ActiveRecord::SerializationTypeMismatch,
-            "Expected '#{attr}' to be a bit string. Check DB column type."
+    def normalize_hex(value)
+      validate_hex!(value)
+      value.downcase.force_encoding(Encoding::UTF_8)
     end
 
-    def validate_format(value)
-      return if value =~ /\h+/
+    def bytes_to_hex(value)
+      validate_bytes!(value)
+      value.unpack1("H*").force_encoding(Encoding::UTF_8)
+    end
+
+    def encode_hex(value)
+      Data.new([value].pack("H*"))
+    end
+
+    def validate_hex!(value)
+      valid = value.encoding.ascii_compatible? && value.valid_encoding? &&
+        value.bytesize == hex_length && HEX_FORMAT.match?(value)
+      return if valid
 
       raise ArgumentError,
-            "Expected '#{value}' to be a hex string"
+        "Expected #{value.inspect} to be #{hex_length} hexadecimal characters (#{bytes} bytes)"
     end
 
-    def validate_length(value)
-      return if value.to_s.length == hex_value_length
+    def validate_bytes!(value)
+      return if value.bytesize == bytes
 
       raise ArgumentError,
-            "Expected length of '#{value}' to be equal to #{hex_value_length}"
+        "Expected #{bytes} bytes, got #{value.bytesize} bytes"
     end
   end
 end

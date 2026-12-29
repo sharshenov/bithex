@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+test_bundle() {
+  local ruby="$1"
+  local gemfile="$2"
+  export BUNDLE_GEMFILE="$root/$gemfile"
+
+  echo "==> Ruby $ruby ($gemfile): bundle check/install"
+  if ! mise exec "ruby@$ruby" -- bundle check; then
+    mise exec "ruby@$ruby" -- bundle install
+  fi
+
+  echo "==> Ruby $ruby ($gemfile): tests"
+  mise exec "ruby@$ruby" -- bundle exec rake test
+}
+
+for ruby in 4.1 4.0 3.4 3.3; do
+  for gemfile in gemfiles/activerecord_8_0.gemfile gemfiles/activerecord_8_1.gemfile; do
+    test_bundle "$ruby" "$gemfile"
+  done
+done
+
+echo "==> gem build smoke check"
+mise exec ruby@4.1 -- bash bin/gem-smoke
