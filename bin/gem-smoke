@@ -3,7 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
-export BUNDLE_GEMFILE="$root/Gemfile"
+export BUNDLE_GEMFILE="${BUNDLE_GEMFILE:-$root/Gemfile}"
 
 version="$(ruby -Ilib -e 'require "bithex/version"; print Bithex::VERSION')"
 gem_file="tmp/bithex-${version}.gem"
